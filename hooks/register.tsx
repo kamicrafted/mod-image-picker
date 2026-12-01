@@ -26,8 +26,9 @@ const THUMB_STEPS = [
   { px: 180, quality: 55 },
   { px: 120, quality: 50 },
 ]
-// Desktop thumbnail width in CSS pixels; Enlarge shows the full 480px JPEG.
-const DESKTOP_THUMB = 150
+// Desktop thumbnail box in CSS pixels, square for every option; the image is
+// letterboxed inside it. Enlarge shows the full 480px JPEG.
+const DESKTOP_THUMB = 180
 const JPG_STEPS = [
   { px: 480, quality: 78 },
   { px: 360, quality: 65 },
@@ -263,7 +264,10 @@ async function picker($: Api, e: RenderInput<'ToolResult' | 'ToolGroup' | 'ToolU
   const isTerminal = e.surface === 'terminal'
   const perRow = pick.options.length <= 4 ? 2 : 3
   const columns = e.viewport?.columns ?? 100
-  const cellColumns = Math.max(16, Math.min(60, Math.floor((columns - 4) / perRow) - 2))
+  // 20 columns is the width of one Pick + Enlarge button row.
+  const cellColumns = Math.max(20, Math.min(60, Math.floor((columns - 4) / perRow) - 2))
+  // Every terminal thumbnail sits in a box this tall, whatever the image's shape.
+  const cellRows = Math.max(4, Math.round(cellColumns / 2.1))
 
   // Rows stored by an older version may hold thumbnails past the tree's budget.
   let spent = 0
@@ -277,8 +281,18 @@ async function picker($: Api, e: RenderInput<'ToolResult' | 'ToolGroup' | 'ToolU
       if (spent > TREE_LIMIT) return <Text dimColor>{alt}</Text>
       const across = isLarge ? Math.max(16, Math.min(120, columns - 4)) : cellColumns
       // A terminal cell is about twice as tall as it is wide.
-      const rows = Math.max(4, Math.min(isLarge ? 60 : 30, Math.round((across * aspect) / 2.1)))
-      return <table.Image source={{ png: base64 }} columns={across} rows={rows} alt={alt} />
+      if (isLarge) {
+        const rows = Math.max(4, Math.min(60, Math.round((across * aspect) / 2.1)))
+        return <table.Image source={{ png: base64 }} columns={across} rows={rows} alt={alt} />
+      }
+      // Fit the image inside the cell's fixed box (contain), so height never varies.
+      const fitRows = Math.max(1, Math.min(cellRows, Math.round((across * aspect) / 2.1)))
+      const fitColumns = Math.max(1, Math.min(across, Math.round(fitRows * 2.1 / aspect)))
+      return (
+        <Box width={cellColumns} height={cellRows} alignItems="center" justifyContent="center" overflow="hidden">
+          <table.Image source={{ png: base64 }} columns={fitColumns} rows={fitRows} alt={alt} />
+        </Box>
+      )
     }
     const file = isLarge ? option.jpg : option.thumb
     if ('Svg' in table && file) {
@@ -290,15 +304,24 @@ async function picker($: Api, e: RenderInput<'ToolResult' | 'ToolGroup' | 'ToolU
         if (spent > DESKTOP_TREE_BUDGET) return <Text dimColor>{alt}</Text>
       }
       // The enlarged view gives no size, so the surface fits it to the frame's width.
-      const width = isLarge ? 480 : DESKTOP_THUMB
-      const height = Math.round(width * aspect)
+      if (isLarge) {
+        const height = Math.round(480 * aspect)
+        const source =
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 ${height}" ` +
+          `width="480" height="${height}"><image href="data:image/jpeg;base64,${base64}" ` +
+          `width="480" height="${height}"/></svg>`
+        return <table.Svg source={source} alt={alt} />
+      }
+      // A square box for every option; the image is centred inside it (contain).
+      const box = DESKTOP_THUMB
+      const imgW = aspect > 1 ? Math.round(box / aspect) : box
+      const imgH = aspect > 1 ? box : Math.round(box * aspect)
       const source =
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" ` +
-        `width="${width}" height="${height}"><image href="data:image/jpeg;base64,${base64}" ` +
-        `width="${width}" height="${height}"/></svg>`
-      return isLarge
-        ? <table.Svg source={source} alt={alt} />
-        : <table.Svg source={source} alt={alt} width={width} height={height} />
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box} ${box}" ` +
+        `width="${box}" height="${box}"><image href="data:image/jpeg;base64,${base64}" ` +
+        `x="${Math.round((box - imgW) / 2)}" y="${Math.round((box - imgH) / 2)}" ` +
+        `width="${imgW}" height="${imgH}"/></svg>`
+      return <table.Svg source={source} alt={alt} width={box} height={box} />
     }
 
     return <Text dimColor>{alt}</Text>
@@ -345,10 +368,10 @@ async function picker($: Api, e: RenderInput<'ToolResult' | 'ToolGroup' | 'ToolU
       const n = i + 1
       const isPicked = pick.picked === n
       return (
-        <Box flexDirection="column" marginRight={2} marginBottom={1}>
+        <Box flexDirection="column">
           {await picture(option, n, false)}
           {isOpen ? (
-            <Box flexDirection="row">
+            <Box flexDirection="row" gap={1}>
               {pickButton(n, 'pick')}
               <Button key={`${pick.id}-zoom-${n}`} onPress={() => void zoom(n)}>
                 Enlarge
@@ -368,16 +391,16 @@ async function picker($: Api, e: RenderInput<'ToolResult' | 'ToolGroup' | 'ToolU
   const grid = []
   if (isTerminal) {
     for (let i = 0; i < cells.length; i += perRow) {
-      grid.push(<Box flexDirection="row">{cells.slice(i, i + perRow)}</Box>)
+      grid.push(<Box flexDirection="row" gap={2}>{cells.slice(i, i + perRow)}</Box>)
     }
   } else {
-    grid.push(<Box flexDirection="row" flexWrap="wrap">{cells}</Box>)
+    grid.push(<Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>{cells}</Box>)
   }
 
   return (
     <Box flexDirection="column">
       {header}
-      {grid}
+      <Box flexDirection="column" gap={1}>{grid}</Box>
       {isOpen && <Text dimColor>Or type the number in the prompt.</Text>}
       {pick.picked === 0 && <Text dimColor>None picked</Text>}
     </Box>
