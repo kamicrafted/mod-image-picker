@@ -148,3 +148,31 @@ test('on desktop the expanded result is left to the engine', async ($, on) => {
   expect((await ui.find({ type: 'Text', text: /engine ToolResult/ }))?.text).toBe('engine ToolResult')
   await ui.unmount()
 })
+
+// The viewer guard refuses a pick done by opening several images. It reads only
+// the viewer command's own arguments, never other lines or commands around it.
+const GUARD_CASES: ReadonlyArray<readonly [string, string, boolean]> = [
+  ['opening a folder with xdg-open', 'xdg-open ~/out/folder', true],
+  ['opening a folder with open', 'open ~/Desktop/picks', true],
+  ['a multi-line command that writes images, then opens a folder',
+    'python3 gen.py --out a.png --out b.png\nopen ~/out', true],
+  ['images written on earlier lines, joined by && and a newline',
+    'python3 gen.py --out a.png --out b.png &&\nxdg-open ~/out', true],
+  ['a heredoc that names two images, then opening a folder',
+    "cat > notes.md <<'EOF'\nsee a.png and b.png\nEOF\nopen ~/out", true],
+  ['a viewer with two images after a pipe-free semicolon, then another command',
+    'open a.png b.png; echo done', false],
+  ['a copy of two images, then opening the folder', 'cp a.png b.png dest/ && open dest', true],
+  ['opening one image', 'open a.png', true],
+  ['open with two images', 'open a.png b.png', false],
+  ['xdg-open with two images', 'xdg-open a.png b.jpg', false],
+  ['open -a Preview with two images', 'open -a Preview a.png b.png', false],
+]
+
+for (const [name, command, allowed] of GUARD_CASES) {
+  test(`the viewer guard ${allowed ? 'allows' : 'refuses'} ${name}`, async ($, on) => {
+    on('tool.call', () => ({ result: {} }))
+    const ran = await $.tool.call({ tool: 'Bash', command })
+    expect(ran.deny !== undefined).toBe(!allowed)
+  })
+}
