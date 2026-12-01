@@ -34,8 +34,66 @@ const JPG_STEPS = [
   { px: 256, quality: 55 },
 ]
 // A Bash call that opens this many images at once is a pick, not a look.
-const VIEWER = /(^|[;&|]\s*)(open(\s+-a\s+"?Preview"?)?|xdg-open|imv|feh|eog|qlmanage\s+-p)\s/
+// The viewer must start a simple command; only that command's arguments count.
+const VIEWER = /^\s*(open(\s+-a\s+"?Preview"?)?|xdg-open|imv|feh|eog|qlmanage\s+-p)\s/
 const IMAGE_ARG = /\.(png|jpe?g|webp|gif)\b/gi
+
+// Drops heredoc bodies, which are text rather than commands.
+function stripHeredocs(command: string) {
+  const out: string[] = []
+  let end: string | undefined
+  for (const line of command.split('\n')) {
+    if (end !== undefined) {
+      if (line.trim() === end) end = undefined
+      continue
+    }
+    out.push(line)
+    const m = line.match(/<<-?\s*(?:'([^']+)'|"([^"]+)"|([A-Za-z_][\w]*))/)
+    if (m) end = m[1] ?? m[2] ?? m[3]
+  }
+
+  return out.join('\n')
+}
+
+// Splits at ; & && || | and newlines outside quotes.
+function simpleCommands(command: string) {
+  const parts: string[] = []
+  let cur = ''
+  let quote: string | undefined
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]
+    if (quote) {
+      if (c === '\\' && quote === '"') {
+        cur += c + (command[++i] ?? '')
+        continue
+      }
+      if (c === quote) quote = undefined
+      cur += c
+      continue
+    }
+    if (c === '"' || c === "'") {
+      quote = c
+      cur += c
+    } else if (c === '\\') {
+      cur += c + (command[++i] ?? '')
+    } else if (c === ';' || c === '&' || c === '|' || c === '\n') {
+      parts.push(cur)
+      cur = ''
+    } else {
+      cur += c
+    }
+  }
+  parts.push(cur)
+
+  return parts
+}
+
+// True when one viewer command opens 2 or more images.
+function opensSeveralImages(command: string) {
+  return simpleCommands(stripHeredocs(command)).some(
+    part => VIEWER.test(part) && (part.match(IMAGE_ARG)?.length ?? 0) >= 2,
+  )
+}
 
 // What a ui.render hook holds as `$`.
 type Api = Parameters<HookOf<'ui.render'>>[0]
@@ -178,8 +236,7 @@ export const register: Register = on => {
 
   // Opening several images in a viewer at once is the old way of picking.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const images = e.command.match(IMAGE_ARG) ?? []
-    if (VIEWER.test(e.command) && images.length >= 2) {
+    if (opensSeveralImages(e.command)) {
       return {
         deny:
           'image-picker: to choose between generated options, call pick_image with their ' +
