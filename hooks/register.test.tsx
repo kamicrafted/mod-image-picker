@@ -149,6 +149,39 @@ test('on desktop the expanded result is left to the engine', async ($, on) => {
   await ui.unmount()
 })
 
+// A tall image must not change a card's size: every thumbnail box is the same,
+// so the Pick/Enlarge rows line up.
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`a tall image gets the same thumbnail box as a square one on ${surface}`, async ($, on) => {
+    const options = PICK.options.map((o, i) => ({
+      ...o,
+      thumb: `/t/${i + 1}-thumb.jpg`,
+      ...(i === 1 ? { width: 200, height: 900 } : {}),
+    }))
+    on('state.get', () => ({
+      value: { value: { shape: 'picks-1', value: { tu1: { ...PICK, options } } }, version: 1 },
+    }))
+    on('fs.read', () => ({ value: { base64: THUMB } }))
+    on('ui.render', ($, e) => {
+      const { Text } = $.ui.resolve(e)
+      return <Text>engine {e.component}</Text>
+    })
+    const ui = await $.ui.mount({
+      plugin: 'image-picker', surface, requestId: 'tu1', ...row(surface),
+    })
+    if (surface === 'desktop') {
+      const svgs = await ui.findAll({ type: 'Svg' })
+      expect(svgs.length).toBe(4)
+      expect(new Set(svgs.map(s => `${s.props.width}x${s.props.height}`)).size).toBe(1)
+    } else {
+      const boxes = (await ui.findAll({ type: 'Box' })).filter(b => b.props.overflow === 'hidden')
+      expect(boxes.length).toBe(4)
+      expect(new Set(boxes.map(b => `${b.props.width}x${b.props.height}`)).size).toBe(1)
+    }
+    await ui.unmount()
+  })
+}
+
 // The viewer guard refuses a pick done by opening several images. It reads only
 // the viewer command's own arguments, never other lines or commands around it.
 const GUARD_CASES: ReadonlyArray<readonly [string, string, boolean]> = [
