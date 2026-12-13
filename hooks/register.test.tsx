@@ -179,6 +179,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(new Set(boxes.map(b => `${b.props.width}x${b.props.height}`)).size).toBe(1)
     }
     await ui.unmount()
+  })
+}
+
 // The viewer guard refuses a pick done by opening several images. It reads only
 // the viewer command's own arguments, never other lines or commands around it.
 const GUARD_CASES: ReadonlyArray<readonly [string, string, boolean]> = [
